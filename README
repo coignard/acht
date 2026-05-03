@@ -1,0 +1,6 @@
+Acht
+====
+
+A dumb 8080 assembler in 8080 chars of pure Rust.
+
+Batteries not included.

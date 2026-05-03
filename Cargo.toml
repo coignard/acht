@@ -1,0 +1,26 @@
+[package]
+name = "acht"
+version = "0.1.0"
+authors = [
+    "René Coignard <contact@renecoignard.com>"
+]
+edition = "2024"
+rust-version = "1.95"
+license = "Unlicense"
+description = "A dumb 8080 assembler in 8080 chars of pure Rust"
+homepage = "https://github.com/coignard/acht"
+repository = "https://github.com/coignard/acht"
+readme = "README"
+keywords = ["assembler", "kr580", "8080"]
+categories = ["compilers"]
+
+[[bin]]
+name = "acht"
+path = "src/main.rs"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"
+opt-level = 3

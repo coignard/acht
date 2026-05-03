@@ -1,0 +1,329 @@
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;                                                              ;
+; Simple MIDI sequencer                                        ;
+; Apogee BK-01 with MIDI support via PPI required              ;
+;                                                              ;
+; Copyright (c) 2026  René Coignard <contact@renecoignard.com> ;
+;                                                              ;
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+.format rka
+
+SYM_STAR      .equ 2AH
+SYM_SPACE     .equ 20H
+USR_PORT_A    .equ 0EE00H
+USR_PORT_CWR  .equ 0EE03H
+PIT_CH0       .equ 0EC00H
+PIT_CWR       .equ 0EC03H
+MIDI_NOTE_ON  .equ 90H
+MIDI_NOTE_OFF .equ 80H
+VELOCITY      .equ 7FH
+
+O_TICK_CTR    .equ 0
+O_STATE       .equ 1
+O_PTR_L       .equ 2
+O_PTR_H       .equ 3
+O_PLAY_COUNT  .equ 4
+O_MODE        .equ 5
+O_SAVED_NOTE  .equ 6
+O_TICKS_ON    .equ 7
+O_TICKS_OFF   .equ 8
+O_MAJOR_L     .equ 9
+O_MAJOR_H     .equ 10
+O_MINOR_L     .equ 11
+O_MINOR_H     .equ 12
+O_VID_L       .equ 13
+O_VID_H       .equ 14
+O_CHANNEL     .equ 15
+O_CLK_DIV     .equ 16                    ; ch speed
+O_CLK_CTR     .equ 17
+O_MAX_PLAYS   .equ 18                    ; play x times
+
+START:
+        mvi a, 80H
+        sta USR_PORT_CWR
+        mvi a, 00H
+        sta USR_PORT_CWR
+
+        mvi a, 34H
+        sta PIT_CWR
+        mvi a, 04H
+        sta PIT_CH0
+        mvi a, 51H
+        sta PIT_CH0
+
+MAIN_TICK_LOOP:
+        lxi d, VOICE_1
+        call PROCESS_VOICE
+
+        lxi d, VOICE_2
+        call PROCESS_VOICE
+
+        lxi d, VOICE_3
+        call PROCESS_VOICE
+
+WAIT_FOR_00:
+        mvi a, 00H
+        sta PIT_CWR
+        lda PIT_CH0
+        lda PIT_CH0
+        ora a
+        jnz WAIT_FOR_00
+
+WAIT_FOR_WRAP:
+        mvi a, 00H
+        sta PIT_CWR
+        lda PIT_CH0
+        lda PIT_CH0
+        ora a
+        jz WAIT_FOR_WRAP
+
+        jmp MAIN_TICK_LOOP
+
+PROCESS_VOICE:
+        lxi h, O_CLK_CTR
+        dad d
+        mov a, m
+        dcr a
+        mov m, a
+        rnz
+
+        dcx h                            ; to O_CLK_DIV
+        mov a, m
+        inx h                            ; to O_CLK_CTR
+        mov m, a
+
+        ldax d                           ; from O_TICK_CTR
+        dcr a
+        stax d
+        rnz
+
+        mov h, d
+        mov l, e
+        inx h
+        mov a, m
+        ora a
+        jz TURN_ON
+
+TURN_OFF:
+        xra a
+        mov m, a
+
+        lxi h, O_TICKS_OFF
+        dad d
+        mov a, m
+        stax d
+
+        lxi h, O_VID_L
+        dad d
+        mov c, m
+        inx h
+        mov h, m
+        mov l, c
+        mvi m, SYM_SPACE
+
+        lxi h, O_SAVED_NOTE
+        dad d
+        mov b, m
+
+        lxi h, O_CHANNEL
+        dad d
+        mov a, m
+        ori 80H                          ; note off + ch
+        call SEND_MIDI
+
+        mov a, b
+        call SEND_MIDI
+        mvi a, 00H
+        call SEND_MIDI
+        ret
+
+TURN_ON:
+        mvi a, 1
+        mov m, a
+
+FETCH_NOTE:
+        lxi h, O_PTR_L
+        dad d
+        mov c, m
+        inx h
+        mov b, m
+
+        ldax b
+        ora a
+        jnz DO_PLAY
+
+        lxi h, O_PLAY_COUNT
+        dad d
+        mov a, m
+        dcr a
+        mov m, a
+        jnz RESET_PTR
+
+        lxi h, O_MAX_PLAYS
+        dad d
+        mov a, m
+        lxi h, O_PLAY_COUNT
+        dad d
+        mov m, a
+
+        lxi h, O_MODE
+        dad d
+        mov a, m
+        xri 1
+        mov m, a
+
+RESET_PTR:
+        lxi h, O_MODE
+        dad d
+        mov a, m
+        ora a
+        jz LOAD_MAJOR
+LOAD_MINOR:
+        lxi h, O_MINOR_L
+        jmp SAVE_PTR
+LOAD_MAJOR:
+        lxi h, O_MAJOR_L
+SAVE_PTR:
+        dad d
+        mov c, m
+        inx h
+        mov b, m
+        lxi h, O_PTR_L
+        dad d
+        mov m, c
+        inx h
+        mov m, b
+        jmp FETCH_NOTE
+
+DO_PLAY:
+        push b
+        mov b, a
+        lxi h, O_SAVED_NOTE
+        dad d
+        mov m, b
+        pop b
+
+        inx b
+        ldax b
+        push b
+        lxi h, O_TICKS_ON
+        dad d
+        mov m, a
+        stax d
+        pop b
+
+        inx b
+        ldax b
+        push b
+        lxi h, O_TICKS_OFF
+        dad d
+        mov m, a
+        pop b
+
+        inx b
+        lxi h, O_PTR_L
+        dad d
+        mov m, c
+        inx h
+        mov m, b
+
+        lxi h, O_VID_L
+        dad d
+        mov c, m
+        inx h
+        mov h, m
+        mov l, c
+        mvi m, SYM_STAR
+
+        lxi h, O_SAVED_NOTE
+        dad d
+        mov b, m
+
+        lxi h, O_CHANNEL
+        dad d
+        mov a, m
+        ori 90H                         ; note on + ch
+        call SEND_MIDI
+
+        mov a, b
+        call SEND_MIDI
+        mvi a, VELOCITY
+        call SEND_MIDI
+        ret
+
+SEND_MIDI:
+        sta USR_PORT_A
+        mvi a, 01H
+        sta USR_PORT_CWR
+        mvi a, 00H
+        sta USR_PORT_CWR
+        ret
+
+VOICE_1:
+        .db 1, 0                        ; TICK_CTR, STATE
+        .dw ARP_F_MAJ                   ; PTR
+        .db 4, 0, 0                     ; PLAY_COUNT, MODE, SAVED_NOTE
+        .db 0, 0                        ; TICKS_ON, TICKS_OFF
+        .dw ARP_F_MAJ, ARP_F_MAJ
+        .dw 0E1D0H                      ; *
+        .db 1                           ; ch1
+        .db 1, 1, 4                     ; CLK_DIV, CLK_CTR, MAX_PLAYS (x1/x4)
+
+VOICE_2:
+        .db 1, 0                        ; TICK_CTR, STATE
+        .dw ARP_S_MAJ                   ; PTR
+        .db 4, 0, 0                     ; PLAY_COUNT, MODE, SAVED_NOTE
+        .db 0, 0                        ; TICKS_ON, TICKS_OFF
+        .dw ARP_S_MAJ, ARP_S_MIN
+        .dw 0E1D2H                      ; *
+        .db 0                           ; ch0
+        .db 1, 1, 4                     ; CLK_DIV, CLK_CTR, MAX_PLAYS (x4/x4)
+
+VOICE_3:
+        .db 1, 0                        ; TICK_CTR, STATE
+        .dw PAD_MAJ                     ; PTR
+        .db 1, 0, 0                     ; PLAY_COUNT, MODE, SAVED_NOTE
+        .db 0, 0                        ; TICKS_ON, TICKS_OFF
+        .dw PAD_MAJ, PAD_MIN
+        .dw 0E1D4H                      ; *
+        .db 2                           ; ch2
+        .db 4, 1, 1                     ; CLK_DIV, CLK_CTR, MAX_PLAYS (x0.25/1)
+
+ARP_F_MAJ:
+        .db 48H, 4, 20                  ; hit + pause (24 ticks)
+        .db 48H, 4, 8                   ; hit         (12 ticks)
+        .db 48H, 4, 20                  ; hit + pause (24 ticks)
+        .db 48H, 4, 8                   ; hit         (12 ticks)
+        .db 48H, 4, 20                  ; hit + pause (24 ticks)
+        .db 00H
+
+ARP_S_MAJ:
+        .db 30H, 4, 8                   ; C3
+        .db 34H, 4, 8                   ; E
+        .db 37H, 4, 8                   ; G
+        .db 3CH, 4, 8                   ; C
+        .db 37H, 4, 8                   ; G
+        .db 34H, 4, 8                   ; E
+        .db 30H, 4, 8                   ; C
+        .db 37H, 4, 8                   ; G
+        .db 00H
+
+ARP_S_MIN:
+        .db 30H, 4, 8                   ; C3
+        .db 33H, 4, 8                   ; D#
+        .db 37H, 4, 8                   ; G
+        .db 3CH, 4, 8                   ; C
+        .db 37H, 4, 8                   ; G
+        .db 33H, 4, 8                   ; D#
+        .db 30H, 4, 8                   ; C
+        .db 37H, 4, 8                   ; G
+        .db 00H
+
+PAD_MAJ:
+        .db 24H, 95, 1                  ; C2
+        .db 00H
+
+PAD_MIN:
+        .db 24H, 95, 1                  ; C2
+        .db 00H
